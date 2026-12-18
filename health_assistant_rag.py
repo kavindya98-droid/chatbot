@@ -17,6 +17,8 @@ chunk_size = 1000
 chunk_overlap = 200
 top_k = 2
 
+chat_history_list = []
+
 vectorstores = None
 
 def create_rag(doc_name):
@@ -58,6 +60,30 @@ def create_rag(doc_name):
   vectorstores = FAISS.from_texts(chunks, embeddings)
   print("RAG Created Successfully!...")
 
+def get_message(chat_history, current_message):
+  llm = init_chat_model("openai/gpt-oss-120b", model_provider="groq", temperature=0, max_tokens=1024)
+    
+  prompt = """
+    You have chat bot agent that has 10 years of experience. 
+    Your task is that with given history and the current meassage create a one message to send to a rag database based on the given context to you.
+
+    chat_history : {chat_history}
+    current_message : {current_message}
+
+    use the history to add context to the query but before that analize the history based on users message, for example user continuosly asking the same thing but as the AI it may suggest few things.
+    but priority is user query use the history and add context.
+
+    Your ouutput must be query only, do not overload the query and try to be accurate donot send anything other than the query in your output. No other explanations.
+    Donot do anything else your job is to create a proper query and that only if not donot output anything.
+
+    Just say Blaaaa
+  
+  """
+  response = llm.invoke(prompt)
+  response = response.content
+
+  return response
+
 def chat(user_name, country, preferred_metric, food_preference, preferred_workout_type, height, weight):
     llm = init_chat_model("openai/gpt-oss-120b", model_provider="groq", temperature=0, max_tokens=1024)
 
@@ -66,6 +92,26 @@ def chat(user_name, country, preferred_metric, food_preference, preferred_workou
     f"Food preference: {food_preference}, Workout preference: {preferred_workout_type}, "
     f"Height: {height}, Weight: {weight}"
     )
+
+    message = query  # Default when there is no prior user_history
+
+    global chat_history_list
+    is_first_message = True
+    print("Current History -: ")
+    if chat_history_list:
+      user_history = []
+      for i in range(len(chat_history_list)):
+        # new_message = get_message(chat_history_list[i], query)
+        # print(new_message)
+        current_object = chat_history_list[i]
+        #if users are same append to current list
+        if (current_object.get("user").lower())==user_name.lower():
+          user_history.append(current_object)
+
+      if user_history:
+        is_first_message = False
+        message = get_message(user_history, query)
+        print(message)
 
     docs = vectorstores.similarity_search(query, k=top_k)
     #docs = vectorstores.similarity_search(country,preferred_metric,food_preference,preferred_workout_type,height,weight,top_k=top_k)
@@ -105,10 +151,15 @@ def chat(user_name, country, preferred_metric, food_preference, preferred_workou
            - **Tailored Exercise Plan:** Workout tips incorporating their preferred style ({preferred_workout_type}).
            - **Disclaimer:** A clear note that BMI and these general tips are not a substitute for professional medical or nutritional advice.
 
+        Even though you got a context that is from the rag database, you will always get a context. With the user message ypu will get a tag 
+        tag: is_first_message. if it is the first message your job is to identify whether the context matches the query. if not you can ask follow up query to get clarification. donot answer blindly.
+
         If any required information is missing, politely ask the user to provide the missing details.
 
         Use only the information and recommendations provided in the context. Give output in a healthy and respectful manner.        
     """
+
+    message = message + f"\ntag: is_first_message = {is_first_message}"
 
     messages = [
         SystemMessage(content=bmi_calculator),
@@ -124,7 +175,18 @@ def chat(user_name, country, preferred_metric, food_preference, preferred_workou
     ]
 
     response = llm.invoke(messages)
-    return response.content
+
+    response = response.content
+
+    chat_history = {
+        "user": user_name,
+        "user_message": message,
+        "chat_bot_response": response
+    }
+
+    chat_history_list.append(chat_history)
+
+    return response
 
 # user_name = input("Enter Your Name: ")
 # if user_name:
